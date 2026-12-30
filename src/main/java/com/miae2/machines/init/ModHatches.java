@@ -73,27 +73,30 @@ public final class ModHatches {
     /** 接口仓流体槽容量：4B = 4000 mB（对齐 AE2 原版接口；超大档为 64B）。 */
     public static final long INTERFACE_FLUID_CAPACITY = 4_000L;
 
-    public static final int ITEM_INPUT_SLOTS = 9;
     /**
-     * 物品输出槽：<b>4 排 = 36 格</b>（2026-10-04 从 1 排 → 3 排 → 4 排）。
+     * 物品输入槽：<b>36 格（4 排 = 1 页）</b>（2026-12-30 从 9 → 36）。
+     * 原因：整合包自定义机器/配方里大量不可堆叠物品（一格只能放一个）或材料种类超过 9 种时，
+     * 9 格会直接塞满卡死。每格仍保持无上限容量，底层固定 36、不做可调配置（见
+     * {@code MePatternProviderPagingClient} 上的取舍说明）。
+     */
+    public static final int ITEM_INPUT_SLOTS = 9 * 4;
+    /**
+     * 物品输出槽：<b>72 格（8 排 = 2 页，分页显示）</b>（2026-10-04 扩到 36；2026-12-30 扩到 72）。
      *
      * <p>为什么不能只有 1 排：EI 的处理阵列按「输出格一共还装得下多少」反推并行倍率，而它<b>真</b>插入时
-     * 一格最多 {@code ItemVariant.getMaxStackSize()} = 64（见 {@code MePatternProviderBlockEntity#lockOutputs}）。
-     * 1 排（9 格）时一个产物最多锁 1~9 格 ⇒ 倍率上限 {@code 64 * 格数 / 单次产量}；4 排后上限变成
-     * {@code 64 * 36 / 单次产量}，同时给产物留出 36×64 = 2304 件的缓冲。
+     * 一格最多 {@code ItemVariant.getMaxStackSize()} = 64（不可堆叠产物更是每格只能 1 个）。
+     * 72 格 ⇒ 瞬时缓冲 {@code 72 × 64 = 4608} 件，同时可容纳最多 72 个不可堆叠产物格，且一个产物能被摊到
+     * 更多格子上，提高并行上限。
      *
-     * <p>为什么是 4 排而不是更多：MI 的机器 GUI 背景贴图只有 256 高（
-     * {@code MachineScreen#renderBg} 用 {@code v = 256 - backgroundHeight + 4}），而槽位区高度 =
-     * {@code 20 + 18 * 行数 + 100}。4 排物品输出 ⇒ 共 7 行 = 246 ≤ 256 已接近上限，再加一排（8 行 = 264）
-     * 就会超出贴图（症状是顶部/底部错位），要更多只能换更大的贴图或分页。
-     *
-     * <p>为什么 4 排值得：整合包的并行仓（如 bingxing「并行仓」）会在配方完成的那一 tick 里额外重跑
-     * 最多 2047 遍配方，且<b>不检查输出空间</b>（MI 的 {@code putItemOutputs} 放不下只置 {@code ok=false}，
-     * 调用方丢弃返回值 ⇒ 产物静默销毁）。输出格越多，这种「一批合成瞬时产出」越装得下。
+     * <p>为什么不做 5 页全摆在一个屏上：MI 背景贴图高 256（{@code MachineScreen#renderBg} 切片上限），
+     * 全摆需要 20 行 ≈ 480px，远超贴图。改用客户端翻页后，每页固定 4 行 36 格，所有页共用一个
+     * {@code backgroundHeight = 206}（含底部翻页横条，详见 {@code MePatternProviderBlockEntity#pageGuiHeight()}）。
      */
-    public static final int ITEM_OUTPUT_SLOTS = 9 * 4;
-    public static final int FLUID_INPUT_SLOTS = 9;
-    public static final int FLUID_OUTPUT_SLOTS = 9;
+    public static final int ITEM_OUTPUT_SLOTS = 9 * 8;
+    /** 流体输入槽：<b>36 格</b>（2026-12-30 从 9 → 36，自定义配方可能超过 9 种流体）。 */
+    public static final int FLUID_INPUT_SLOTS = 9 * 4;
+    /** 流体输出槽：<b>36 格</b>（2026-12-30 从 9 → 36，多流体产物 + 输出锁定预留空间）。 */
+    public static final int FLUID_OUTPUT_SLOTS = 9 * 4;
     // 超堆叠直接到上限（单等级、无升级）
     public static final long FLUID_CAPACITY = Integer.MAX_VALUE;
     /**
@@ -196,9 +199,9 @@ public final class ModHatches {
                 blockId,
                 bet -> new MeInterfaceBlockEntity(
                         bet,
-                        // 界面高度只按**一页 4 行**算：36 槽档位靠客户端翻页，一页永远只显示 4 行
-                        // （物品入 2 行 + 物品出 2 行，或流体入 2 行 + 流体出 2 行），与原版档同高 192。
-                        interfaceGuiParams(blockId),
+                        // 36 槽档位靠客户端翻页，一页固定 4 行 + 底部页标签横条（高 206）；
+                        // 基础档（9 槽不翻页）仍用 interfaceGuiParams 的原高度 192。
+                        interfaceTierGuiParams(blockId),
                         itemSlots, outSlots, fluidSlots, outSlots,
                         fluidCapacity,
                         tier,
@@ -235,9 +238,7 @@ public final class ModHatches {
      * <p>{@code blockId} 用**真实方块 id**：MI 用它取界面标题与背景，硬编码成基础档的话
      * 扩展/超大档的标题会错误地显示成「ME接口仓」（2026-11-07 用户实测）。
      *
-     * <p>高度只按**一页 4 行**算：36 槽档位靠客户端翻页，一页永远只显示 4 行
-     * （物品入 2 行 + 物品出 2 行，或流体入 2 行 + 流体出 2 行），与原版档同高 192。
-     * 传 {@code (9, 9)} 恰好得到 4 行；传 {@code (18, 0)} 会多出两行空白（zeros 也按 1 行算）。
+     * <p>基础档不翻页、直接摆 4 行，用 {@code (9, 9)} 算出原高度 192；扩展/超大档见 {@link #interfaceTierGuiParams}。
      */
     private static MachineGuiParameters interfaceGuiParams(String blockId) {
         return new MachineGuiParameters.Builder(blockId, true)
@@ -245,16 +246,23 @@ public final class ModHatches {
                 .build();
     }
 
+    /** 扩展 / 超大档接口仓：固定 4 行 + 底部页标签横条高度 206（与供应仓翻页界面一致）。 */
+    private static MachineGuiParameters interfaceTierGuiParams(String blockId) {
+        return new MachineGuiParameters.Builder(blockId, true)
+                .backgroundHeight(MeInterfaceBlockEntity.pageGuiHeight())
+                .build();
+    }
+
     /**
-     * GUI 参数：高度按槽位行数<b>算出来</b>（{@link MePatternProviderBlockEntity#requiredGuiHeight}）。     *
-     * <p>以前这里写死 {@code backgroundHeight(190)}，正好只够 1+1+1+1 四行；物品输出加到 4 排（共 7 行 = 246）后
-     * 若不同步加高，最下面两行槽位会被玩家背包压住（不会有任何报错，只表现为「格子看不见」）。
-     * 高度上限是贴图高度 256（见 {@link #ITEM_OUTPUT_SLOTS}），自检里有断言把关。
+     * GUI 参数：固定使用「每页 4 行 + 底部翻页横条」的高度（{@link MePatternProviderBlockEntity#pageGuiHeight()}）。
+     *
+     * <p>5 页分别是：物品输入 / 流体输入 / 物品输出 1 / 物品输出 2 / 流体输出。翻页是客户端重摆槽位坐标
+     * （见 {@code com.miae2.client.MeProviderPagingClient}），所以这里的高度<b>不能</b>再按总槽数算，
+     * 否则玩家背包会掉到贴图外。
      */
     private static MachineGuiParameters guiParams(String blockId) {
         return new MachineGuiParameters.Builder(blockId, true)
-                .backgroundHeight(MePatternProviderBlockEntity.requiredGuiHeight(
-                        ITEM_INPUT_SLOTS, ITEM_OUTPUT_SLOTS, FLUID_INPUT_SLOTS, FLUID_OUTPUT_SLOTS))
+                .backgroundHeight(MePatternProviderBlockEntity.pageGuiHeight())
                 .build();
     }
 }

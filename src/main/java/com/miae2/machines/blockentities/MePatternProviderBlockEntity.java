@@ -102,6 +102,17 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
     public static final int SLOT_ROW_HEIGHT = 18;
     /** 槽位区下方给背包标题与背包本体留的余量（见 {@link #requiredGuiHeight}）。 */
     public static final int GUI_BOTTOM_MARGIN = 100;
+    /** 翻页界面：每页固定显示的机器槽行数（4 行 × 9 = 36 格）。 */
+    public static final int PAGE_ROWS = 4;
+    /** 翻页界面：每页槽位数。 */
+    public static final int PAGE_SIZE = 9 * PAGE_ROWS;
+    /**
+     * 翻页横条高度：放在最后一排机器槽底边与 MI 背包标题之间。
+     * <p>MI 的背包标题固定在 {@code backgroundHeight - 94}、背包首行在 {@code backgroundHeight - 82}；
+     * 最后一排槽底边是 {@code 20 + 18*4 = 92}，加 20px 横条后是 112 ⇒ {@code backgroundHeight = 112 + 94 = 206}。
+     * 横条上下都是空白背景，跟机器标题、右上锁按钮、玩家背包物理隔离，不会重叠。
+     */
+    public static final int PAGER_STRIP_HEIGHT = 20;
 
     private final List<ConfigurableItemStack> itemInputs;
     private final List<ConfigurableItemStack> itemOutputs;
@@ -1222,7 +1233,9 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
     /** 往自身输入槽插一份 AE 键值；返回实际能插入的数量。不支持的键类型返回 0（→ push 被拒）。 */
     private long miae2$insertOwnInput(AEKey key, long amount, boolean simulate) {
         if (key instanceof AEItemKey itemKey) {
-            ItemVariant variant = ItemVariant.of(itemKey.getItem());
+            // 必须带组件（itemKey.toStack(1)）：自定义配方的不可堆叠物品常靠组件区分（附魔/自定义数据）。
+            // 若用裸 Item 建 ItemVariant，MI 拿这个无组件栈去测 Ingredient 会匹配失败，料就卡在仓里不动。
+            ItemVariant variant = ItemVariant.of(itemKey.toStack(1));
             long remaining = amount;
             for (ConfigurableItemStack stack : this.itemInputs) {
                 if (remaining <= 0L) {
@@ -1247,7 +1260,7 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
         }
 
         if (key instanceof AEFluidKey fluidKey) {
-            FluidVariant variant = FluidVariant.of(fluidKey.getFluid());
+            FluidVariant variant = FluidVariant.of(fluidKey.toStack(1));
             long remaining = amount;
             for (ConfigurableFluidStack stack : this.fluidInputs) {
                 if (remaining <= 0L) {
@@ -1499,7 +1512,8 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
             if (stack.isEmpty()) {
                 continue;
             }
-            AEItemKey key = AEItemKey.of(stack.getResource().getItem());
+            // 退回网络同样保留组件，避免自定义物品被洗成裸物品
+            AEItemKey key = AEItemKey.of(stack.getResource().toStack(1));
             long amount = stack.getAmount();
             long inserted = networkInv.insert(key, amount, Actionable.MODULATE, src);
             if (inserted > 0L) {
@@ -1510,7 +1524,7 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
             if (stack.isEmpty()) {
                 continue;
             }
-            AEFluidKey key = AEFluidKey.of(stack.getResource().getFluid());
+            AEFluidKey key = AEFluidKey.of(stack.getResource().toStack(1));
             long amount = stack.getAmount();
             long inserted = networkInv.insert(key, amount, Actionable.MODULATE, src);
             if (inserted > 0L) {
@@ -1953,6 +1967,15 @@ public class MePatternProviderBlockEntity extends HatchBlockEntity
     public static int requiredGuiHeight(int itemInSlots, int itemOutSlots, int fluidInSlots, int fluidOutSlots) {
         int rows = rowsOf(itemInSlots) + rowsOf(itemOutSlots) + rowsOf(fluidInSlots) + rowsOf(fluidOutSlots);
         return SLOT_FIRST_ROW_Y + SLOT_ROW_HEIGHT * rows + GUI_BOTTOM_MARGIN;
+    }
+
+    /**
+     * 翻页界面的固定 GUI 高度（206，≤ 贴图上限 256）：
+     * 首行 {@code 20} + 4 行槽位 {@code 72} + 翻页横条 {@code 20} + MI 背包标题/背包边距常量 {@code 94}。
+     * 所有 5 页高度相同 ⇒ 翻页时下方玩家背包位置不变。
+     */
+    public static int pageGuiHeight() {
+        return SLOT_FIRST_ROW_Y + SLOT_ROW_HEIGHT * PAGE_ROWS + PAGER_STRIP_HEIGHT + 94;
     }
 
     /** 输入槽：容量无上限（AE 会一次性把整批料推进来，见 {@link #insertPatternInputs}）。 */

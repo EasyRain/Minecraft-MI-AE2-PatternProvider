@@ -3,9 +3,16 @@ package com.miae2.client;
 import aztech.modern_industrialization.client.machines.gui.MachineMenuClient;
 import aztech.modern_industrialization.client.machines.gui.MachineScreen;
 import com.miae2.MiAe2PatternProvider;
+import com.miae2.machines.blockentities.MePatternProviderBlockEntity;
+import com.miae2.machines.init.ModHatches;
+import com.miae2.mixin.SlotPositionAccessor;
+import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -13,43 +20,36 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
 /**
- * 接口仓（36 槽档位）的 MI 侧翻页界面 —— **纯客户端**实现。
+ * 接口仓（扩展 / 超大 36 槽档位）的 MI 侧翻页界面 —— <b>纯客户端</b>实现。
  *
- * <p>为什么能只做客户端：MI 的机器界面是内建的 {@link MachineScreen}（MenuType 由 MI 注册，我们插不进去），
- * 但它是 public 的、{@code addButton(...)} 也是 public，并且 `ScreenEvent.Init.Post` 能拿到构造好的实例；
- * 而槽位点击走的是**槽位索引**（1.21 的 `AbstractContainerMenu#clicked(int slotId, ...)`），
- * 服务端不靠坐标找槽 ⇒ 只在客户端重摆 `Slot#x/#y` 就能实现翻页，服务端完全无感。
+ * <p>与供应仓翻页共用底部 20px 横条（{@link ClientPagingBar}）以及「不缓存 Slot 引用、替换自动重排」的防串页机制：
+ * MI 在库存变化时会用 {@code UpdateItemSlotPacket / UpdateFluidSlotPacket} 原位替换菜单里的 Slot 对象
+ * （{@code slots.set(i, newSlot)}），不跟上的话物品会串页或停留在隐藏坐标。
  *
- * <p>页码因此是**每个玩家各自**的（存在本类的界面实例里），两个人同时看可以各翻各的 —— 比存到方块实体更好。
- *
- * <p>槽位编址（与 {@code MeInterfaceBlockEntity} 构造里的 {@code SlotPositions} 顺序一致）：
- * 物品入 0–35 → 物品出 36–71 → 流体入 72–107 → 流体出 108–143；之后才是玩家背包。
- *
- * <p>4 页布局（每页 4 行 × 9 = 36 格，GUI 高度仍是 192）：
- * <ol>
- *   <li>物品入 0–17（2 行）+ 物品出 0–17（2 行）</li>
- *   <li>物品入 18–35 + 物品出 18–35</li>
- *   <li>流体入 0–17 + 流体出 0–17</li>
- *   <li>流体入 18–35 + 流体出 18–35</li>
- * </ol>
- * 同一页里「第 i 格输入」与「第 i 格输出」上下相邻：配置料、取产物都在一屏内。
+ * <p>3 页布局：① 物品输入 36；② 流体输入 36；③ 混合页（上 2 排物品输出 18 + 下 2 排流体输出 18）。
+ * 基础档（9 槽）不翻页。
  */
 @EventBusSubscriber(modid = MiAe2PatternProvider.MOD_ID, value = Dist.CLIENT)
 public final class MeInterfacePagingClient {
 
-    /** 每个槽组 36 个（扩展 / 超大档）。 */
-    private static final int GROUP = 36;
-    /** 每类输出槽数（2 排）。 */
-    private static final int OUT_GROUP = 18;
-    private static final int ROWS_VISIBLE = 4;
-    private static final int COLS = 9;
-    private static final int FIRST_ROW_Y = 20;
-    private static final int ROW_HEIGHT = 18;
-    private static final int FIRST_COL_X = 8;
-    /** 隐藏槽的坐标：挪到画布外，既不渲染也点不到。 */
-    private static final int HIDDEN = -100_000;
+    private static final int PAGE_COUNT = 3;
+    private static final String[] PAGE_NAME_KEYS = {
+            "gui.mi_ae2_pattern_provider.page.item_input",
+            "gui.mi_ae2_pattern_provider.page.fluid_input",
+            "gui.mi_ae2_pattern_provider.page.item_fluid_output",
+    };
+
+    private static final int GROUP = ModHatches.INTERFACE_EXTENDED_SLOTS; // 36
+    private static final int OUT_GROUP = ModHatches.INTERFACE_TIER_OUTPUT_SLOTS; // 18
+    private static final int PER_TYPE = GROUP + OUT_GROUP; // 54
+
+    private static final String BLOCK_ID_EXTENDED = "me_extended_interface_hatch";
+    private static final String BLOCK_ID_OVERSIZE = "me_oversize_interface_hatch";
 
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+
+    private static Pager activePager;
+    private static int lastPage = 0;
 
     private MeInterfacePagingClient() {
     }
@@ -64,122 +64,168 @@ public final class MeInterfacePagingClient {
             return;
         }
         String path = menu.getGuiParams().blockId.getPath();
-        // 机器槽数 = 机器库存里的 stack 总数（物品 + 流体），玩家背包槽不算
-        int machineSlots = menu.getMachineInventory().getItemStacks().size()
-                + menu.getMachineInventory().getFluidStacks().size();
-        // 诊断：把「打开的是哪个方块、多少个机器槽」打出来，方便判断是不是跑到了预期分支
-        var mi = menu.getMachineInventory();
-        LOGGER.info("[接口翻页] 打开界面 blockId={} menu.slots={} 机器槽(库存)={} 物品栈={} 流体栈={}",
-                path, menu.slots.size(), machineSlots, mi.getItemStacks().size(), mi.getFluidStacks().size());
-        // 判据用**机器槽数**而不是 blockId：原版档 36 个（9×4），扩展/超大档 108 个（36+18 输入各两组 + 18+18 输出）。
-        // ⚠️ 这两处数字必须与 ModHatches 的注册参数保持一致 —— 2026-11-07 把输出从 36 改 18 后，
-        //    这里残留的旧阈值（≥144）让翻页直接不生效、界面乱套。
-        int expectedTierSlots = 2 * GROUP + 2 * OUT_GROUP; // 36+36 输入 + 18+18 输出
-        if (machineSlots != expectedTierSlots) {
+        if (!BLOCK_ID_EXTENDED.equals(path) && !BLOCK_ID_OVERSIZE.equals(path)) {
             return;
         }
-        new Pager(screen, event::addListener).install();
+
+        List<Slot> itemSlots = new ArrayList<>();
+        List<Slot> fluidSlots = new ArrayList<>();
+        collectMachineSlots(menu, itemSlots, fluidSlots);
+        if (itemSlots.size() != PER_TYPE || fluidSlots.size() != PER_TYPE) {
+            LOGGER.warn("[接口翻页] 槽位分组不符预期（物品 {} / 流体 {}，每组需要 {}），跳过布局",
+                    itemSlots.size(), fluidSlots.size(), PER_TYPE);
+            return;
+        }
+
+        LOGGER.debug("[接口翻页] 打开界面 blockId={}，启用 3 页翻页布局", path);
+        activePager = new Pager(screen, event::addListener);
+        activePager.install();
     }
 
-    /** 一个界面实例对应一个翻页控制器（页码是玩家私有的）。 */
+    @SubscribeEvent
+    public static void onScreenRenderPost(ScreenEvent.Render.Post event) {
+        Pager pager = activePager;
+        if (pager == null || pager.screen != event.getScreen()) {
+            return;
+        }
+        pager.checkSlotReplacements();
+        pager.renderLabel(event.getGuiGraphics());
+    }
+
+    private static void collectMachineSlots(MachineMenuClient menu, List<Slot> outItems, List<Slot> outFluids) {
+        outItems.clear();
+        outFluids.clear();
+        for (Slot slot : menu.slots) {
+            if (slot.container instanceof Inventory) {
+                continue;
+            }
+            if (slot.getClass().getSimpleName().contains("Fluid")) {
+                outFluids.add(slot);
+            } else {
+                outItems.add(slot);
+            }
+        }
+    }
+
     private static final class Pager {
         private final MachineScreen screen;
         private final java.util.function.Consumer<net.minecraft.client.gui.components.events.GuiEventListener> addListener;
+        private final Button prevButton;
+        private final Button nextButton;
+        private List<Slot> itemSlots = new ArrayList<>();
+        private List<Slot> fluidSlots = new ArrayList<>();
+        private Slot[] slotSnapshot = new Slot[0];
         private int page;
 
         Pager(MachineScreen screen,
               java.util.function.Consumer<net.minecraft.client.gui.components.events.GuiEventListener> addListener) {
             this.screen = screen;
             this.addListener = addListener;
+            this.page = Math.max(0, Math.min(PAGE_COUNT - 1, lastPage));
+
+            int guiX = screen.x();
+            int guiY = screen.y();
+            int guiW = screen.getXSize();
+            int buttonY = guiY + ClientPagingBar.BUTTON_Y_OFFSET;
+            this.prevButton = Button.builder(Component.literal("◀"), b -> setPage(this.page - 1))
+                    .bounds(guiX + 20, buttonY, 20, ClientPagingBar.BUTTON_H)
+                    .build();
+            this.nextButton = Button.builder(Component.literal("▶"), b -> setPage(this.page + 1))
+                    .bounds(guiX + guiW - 40, buttonY, 20, ClientPagingBar.BUTTON_H)
+                    .build();
         }
 
         void install() {
             layout();
+            this.addListener.accept(this.prevButton);
+            this.addListener.accept(this.nextButton);
+            refreshTooltips();
+        }
 
-            int xSize = this.screen.getXSize();
-            int baseX = this.screen.x() + xSize - 68;
-            int baseY = this.screen.y() + 4;
-
-            Button prev = Button.builder(Component.literal("◀"), b -> setPage(this.page - 1))
-                    .bounds(baseX, baseY, 20, 20)
-                    .tooltip(net.minecraft.client.gui.components.Tooltip.create(
-                            Component.translatable("gui.mi_ae2_pattern_provider.page_prev")))
-                    .build();
-            Button next = Button.builder(Component.literal("▶"), b -> setPage(this.page + 1))
-                    .bounds(baseX + 22, baseY, 20, 20)
-                    .tooltip(net.minecraft.client.gui.components.Tooltip.create(
-                            Component.translatable("gui.mi_ae2_pattern_provider.page_next")))
-                    .build();
-            this.addListener.accept(prev);
-            this.addListener.accept(next);
+        void checkSlotReplacements() {
+            List<Slot> current = this.screen.getMenu().slots;
+            if (current.size() != this.slotSnapshot.length) {
+                layout();
+                return;
+            }
+            for (int i = 0; i < current.size(); i++) {
+                if (current.get(i) != this.slotSnapshot[i]) {
+                    layout();
+                    return;
+                }
+            }
         }
 
         private void setPage(int requested) {
-            int clamped = Math.max(0, Math.min(2, requested));
+            int clamped = Math.max(0, Math.min(PAGE_COUNT - 1, requested));
             if (clamped == this.page) {
                 return;
             }
             this.page = clamped;
+            lastPage = clamped;
             layout();
+            refreshTooltips();
         }
 
-        /** 按当前页把 144 个机器槽重新摆位（其余挪出画布）。 */
-        private void layout() {
-            // 分类而**不依赖菜单里的索引顺序**：
-            // - 玩家背包槽（container 是 player Inventory）一律不动；
-            // - 机器槽里，MFluidSlot 是流体槽，其余是物品槽；
-            // - 每组内部按「先输入后输出」切分（与 BE 构造 SlotPositions 的顺序一致）。
-            List<Slot> itemSlots = new java.util.ArrayList<>();
-            List<Slot> fluidSlots = new java.util.ArrayList<>();
-            for (Slot slot : this.screen.getMenu().slots) {
-                if (slot.container instanceof net.minecraft.world.entity.player.Inventory) {
-                    continue;
-                }
-                if (slot.getClass().getSimpleName().contains("Fluid")) {
-                    fluidSlots.add(slot);
-                } else {
-                    itemSlots.add(slot);
-                }
+        private void refreshTooltips() {
+            this.prevButton.setTooltip(Tooltip.create(arrowTooltip(true)));
+            this.nextButton.setTooltip(Tooltip.create(arrowTooltip(false)));
+        }
+
+        private Component arrowTooltip(boolean prevDirection) {
+            int target = Math.max(0, Math.min(PAGE_COUNT - 1, this.page + (prevDirection ? -1 : 1)));
+            Component base = Component.translatable(
+                            prevDirection ? "gui.mi_ae2_pattern_provider.page_prev" : "gui.mi_ae2_pattern_provider.page_next")
+                    .append(" → ")
+                    .append(Component.translatable(PAGE_NAME_KEYS[target]));
+            if (target == 2) {
+                return base.copy().append("\n").append(
+                        Component.translatable("gui.mi_ae2_pattern_provider.page.mixed_hint"));
             }
-            // 每组 = 输入 36 + 输出 18 = 54
-            int perType = GROUP + OUT_GROUP;
-            if (itemSlots.size() < perType || fluidSlots.size() < perType) {
-                LOGGER.warn("[接口翻页] 槽位分组不符预期（物品 {} / 流体 {}，每组需要 {}），跳过布局",
-                        itemSlots.size(), fluidSlots.size(), perType);
+            return base;
+        }
+
+        private void renderLabel(GuiGraphics graphics) {
+            ClientPagingBar.drawCenteredLabel(graphics, this.screen, PAGE_NAME_KEYS[this.page], this.page, PAGE_COUNT);
+        }
+
+        private void layout() {
+            collectMachineSlots(this.screen.getMenu(), this.itemSlots, this.fluidSlots);
+            if (this.itemSlots.size() != PER_TYPE || this.fluidSlots.size() != PER_TYPE) {
                 return;
             }
-            // 先全部隐藏
-            for (int i = 0; i < perType; i++) {
-                setPos(itemSlots.get(i), HIDDEN, HIDDEN);
-                setPos(fluidSlots.get(i), HIDDEN, HIDDEN);
+            for (int i = 0; i < PER_TYPE; i++) {
+                setPos(this.itemSlots.get(i), ClientPagingBar.HIDDEN, ClientPagingBar.HIDDEN);
+                setPos(this.fluidSlots.get(i), ClientPagingBar.HIDDEN, ClientPagingBar.HIDDEN);
             }
 
-            // 3 页（每页 4 排 = 36 格，输出集中在最后一页）：
-            //   页 0 = 物品入 0–35（4 排）
-            //   页 1 = 流体入 0–35（4 排）
-            //   页 2 = 物品出 0–17（2 排）+ 流体出 0–17（2 排）
             switch (this.page) {
-                case 0 -> place(itemSlots.subList(0, GROUP), 0);
-                case 1 -> place(fluidSlots.subList(0, GROUP), 0);
+                case 0 -> place(this.itemSlots.subList(0, GROUP), 0);
+                case 1 -> place(this.fluidSlots.subList(0, GROUP), 0);
                 default -> {
-                    place(itemSlots.subList(GROUP, GROUP + OUT_GROUP), 0);
-                    place(fluidSlots.subList(GROUP, GROUP + OUT_GROUP), 2);
+                    place(this.itemSlots.subList(GROUP, GROUP + OUT_GROUP), 0);
+                    place(this.fluidSlots.subList(GROUP, GROUP + OUT_GROUP), 2);
                 }
             }
+            this.slotSnapshot = this.screen.getMenu().slots.toArray(new Slot[0]);
         }
 
-        /** 把一整组 36 个槽摆成 4 排 × 9。 */
         private void place(List<Slot> group, int startRow) {
-            for (int n = 0; n < group.size() && n < COLS * ROWS_VISIBLE; n++) {
-                int row = startRow + n / COLS;
-                int col = n % COLS;
-                setPos(group.get(n), FIRST_COL_X + col * ROW_HEIGHT, FIRST_ROW_Y + row * ROW_HEIGHT);
+            int maxRow = MePatternProviderBlockEntity.PAGE_ROWS;
+            for (int n = 0; n < group.size(); n++) {
+                int row = startRow + n / ClientPagingBar.COLS;
+                if (row >= maxRow) {
+                    break;
+                }
+                int col = n % ClientPagingBar.COLS;
+                setPos(group.get(n),
+                        ClientPagingBar.FIRST_COL_X + col * ClientPagingBar.ROW_HEIGHT,
+                        ClientPagingBar.FIRST_ROW_Y + row * ClientPagingBar.ROW_HEIGHT);
             }
         }
 
-        private void setPos(Slot slot, int x, int y) {
-            // Slot#x/y 在 1.21.1 是 final ⇒ 走 SlotPositionAccessor
-            com.miae2.mixin.SlotPositionAccessor accessor = (com.miae2.mixin.SlotPositionAccessor) slot;
+        private static void setPos(Slot slot, int x, int y) {
+            SlotPositionAccessor accessor = (SlotPositionAccessor) slot;
             accessor.miae2$setX(x);
             accessor.miae2$setY(y);
         }

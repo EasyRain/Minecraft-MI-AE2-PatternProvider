@@ -12,7 +12,7 @@ navigation:
 
 ## 1. 搭处理阵列
 
-EI 的**处理阵列**是个多方块：一个控制器、一圈机壳、一个供电用的**能源输入仓**，以及处理物品与流体的各种仓。
+EI 的 <ItemLink id="extended_industrialization:processing_array" /> 是个多方块：一个控制器、一圈机壳、一个供电用的**能源输入仓**，以及处理物品与流体的各种仓。
 
 <GameScene zoom="2" interactive={true} fullWidth={true}>
   <MultiblockShape controller="extended_industrialization:processing_array" />
@@ -23,6 +23,8 @@ EI 的**处理阵列**是个多方块：一个控制器、一圈机壳、一个�
 
 装了本 mod 之后，那四个仓**不用再放**了：<ItemLink id="modern_industrialization:me_pattern_provider_hatch" />
 直接占掉仓的位置，同时提供物品输入、物品输出、流体输入、流体输出。**能源输入仓仍然要放**，机壳也按形状照搭。
+
+主料是 <ItemLink id="ae2:pattern_provider" />，线缆可用任意颜色的玻璃线缆（例如 <ItemLink id="ae2:fluix_glass_cable" />）。
 
 <Recipe id="mi_ae2_pattern_provider:me_pattern_provider_hatch" />
 
@@ -40,12 +42,12 @@ EI 的**处理阵列**是个多方块：一个控制器、一圈机壳、一个�
 
 ## 4. 接 ME 网络
 
-拉一根 **ME 玻璃线缆**到供应仓，并确保网络里还有空闲频道（或者给它插一张**频道卡**，见[升级卡](upgrade-cards.md)）。
+拉一根 <ItemLink id="ae2:fluix_glass_cable" /> 到供应仓，并确保网络里还有空闲频道（或者给它插一张**频道卡**，见[升级卡](upgrade-cards.md)）。
 供应仓就是普通的 AE2 网络节点：用 Jade 或 The One Probe 悬停，应当显示**设备在线**。
 
 ## 5. 放样板
 
-**空手**右键供应仓，打开的就是 AE2 样板供应器界面。把在 ME 样板编码终端里编码好的**处理样板**放进去：
+**空手**右键供应仓，打开的就是 <ItemLink id="ae2:pattern_provider" /> 的界面。把在 <ItemLink id="ae2:pattern_encoding_terminal" /> 里编码好的 <ItemLink id="ae2:processing_pattern" /> 放进去：
 
 * **输入**：这一步配方要消耗的材料（物品与流体都行）。
 * **输出**：阵列应当产出的东西。
@@ -67,5 +69,5 @@ EI 的**处理阵列**是个多方块：一个控制器、一圈机壳、一个�
 ## 下一步
 
 * [供应仓](hatch.md) —— 每个槽位与两个界面的作用。
-* [样板与自动合成](patterns.md) —— 供应仓与 AE2 的交互，以及「一个阵列只能一个仓」的原因。
+* [样板与自动合成](patterns.md) —— 供应仓与 AE2 的交互，以及「多仓单活」轮转规则。
 * [超频模块](overclock-modules.md) —— 让阵列跑出机器数 16 倍的并行。

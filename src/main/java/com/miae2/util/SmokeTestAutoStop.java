@@ -57,6 +57,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.resources.Resource;
@@ -108,7 +109,7 @@ public final class SmokeTestAutoStop {
     /** 指南正文页（不含 `.md`）——中英各一份，{@link #assertGuide} 据此逐个核对。 */
     private static final List<String> GUIDE_PAGES = List.of(
             "index", "getting-started", "hatch", "patterns",
-            "extended-hatch", "upgrade-cards", "overclock-modules", "troubleshooting");
+            "extended-hatch", "upgrade-cards", "overclock-modules", "troubleshooting", "interface-hatch");
 
     /** 客户端等指南页面加载的上限（tick）。几百 tick 足够资源重载跑完，超了就报错而不是无限等。 */
     private static final int GUIDE_CLIENT_MAX_ATTEMPTS = 400;
@@ -591,51 +592,168 @@ public final class SmokeTestAutoStop {
     }
 
     /**
-     * 冒烟测试：确认 GUI 高度装得下所有槽位行、不超出背景贴图、且槽位数与常量一致。
+     * 冒烟测试：翻页版 GUI 几何 + 槽数一致性 + 旧版（1.3.6：9 入/36 出、9 液入/9 液出）NBT 无损升级。
      *
-     * <p>MI 把玩家背包首行放在 {@code backgroundHeight - 82}、背包标题放在 {@code backgroundHeight - 94}；
-     * 我们的槽位行从 y=20 起、每行 18px。高度写小<b>不会有任何报错</b>，只会让最下面几行槽位被背包压住
-     * （表现为「格子看不见」），所以这里按同一套公式复核一遍。
-     *
-     * <p>上限是 MI 背景贴图高度 256：{@code MachineScreen#renderBg} 用
-     * {@code v = 256 - backgroundHeight + 4}，超过 256 会画到贴图外（顶部/底部错位）。
-     *
-     * <p>顺带把关「瞬时输出空间」：整合包的并行仓（如 bingxing 并行仓 elite 档 = 256 并行）会在配方
-     * 完成的那一 tick 里额外重跑最多 255 遍配方，<b>且不检查输出空间</b>（MI 的 {@code putItemOutputs}
-     * 放不下只置 {@code ok=false}，调用方丢弃返回值 ⇒ 产物静默销毁）。所以这里断言
-     * {@code 输出格数 × 每格容量 ≥ 256 × 8}（elite 档 + 每批 8 件产物），保证「4 排而不是更少」这个选择
-     * 是有依据的、且不会被后续改动悄悄改回去。
+     * <p>翻页后每页只显示 4 行（36 格），所有页共用固定高度 {@code pageGuiHeight()}（206 ≤ 贴图 256），
+     * 最后一排槽底边（y=92）与背包标题（{@code backgroundHeight - 94}）之间必须留出至少 12px 给页标签。
      */
     private static void assertGuiLayoutFitsSlots(MePatternProviderBlockEntity provider) {
-        int needed = MePatternProviderBlockEntity.requiredGuiHeight(
-                ModHatches.ITEM_INPUT_SLOTS, ModHatches.ITEM_OUTPUT_SLOTS,
-                ModHatches.FLUID_INPUT_SLOTS, ModHatches.FLUID_OUTPUT_SLOTS);
+        int expectedHeight = MePatternProviderBlockEntity.pageGuiHeight();
         int actual = provider.guiParams.backgroundHeight;
+        int lastRowBottom = MePatternProviderBlockEntity.SLOT_FIRST_ROW_Y
+                + MePatternProviderBlockEntity.SLOT_ROW_HEIGHT * MePatternProviderBlockEntity.PAGE_ROWS;
+        int inventoryLabelY = actual - 94;
 
-        List<ConfigurableItemStack> outputs = new java.util.ArrayList<>();
-        provider.appendItemOutputs(outputs);
-        boolean slotsMatch = outputs.size() == ModHatches.ITEM_OUTPUT_SLOTS;
+        int inItem = provider.miae2$itemInputs().size();
+        int inFluid = provider.miae2$fluidInputs().size();
+        List<ConfigurableItemStack> itemOutputs = new java.util.ArrayList<>();
+        provider.appendItemOutputs(itemOutputs);
+        List<ConfigurableFluidStack> fluidOutputs = new java.util.ArrayList<>();
+        provider.appendFluidOutputs(fluidOutputs);
+
+        boolean countsMatch = inItem == ModHatches.ITEM_INPUT_SLOTS
+                && itemOutputs.size() == ModHatches.ITEM_OUTPUT_SLOTS
+                && inFluid == ModHatches.FLUID_INPUT_SLOTS
+                && fluidOutputs.size() == ModHatches.FLUID_OUTPUT_SLOTS;
 
         long outputSpace = 0L;
-        for (ConfigurableItemStack stack : outputs) {
+        for (ConfigurableItemStack stack : itemOutputs) {
             outputSpace += stack.getCapacity();
         }
         long spaceNeeded = 256L * 8L;
-
-        boolean heightFitsTexture = actual <= 256;
+        boolean heightOk = actual == expectedHeight && actual <= 256 && inventoryLabelY - lastRowBottom >= 12;
         boolean spaceEnough = outputSpace >= spaceNeeded;
 
-        if (actual >= needed && slotsMatch && heightFitsTexture && spaceEnough) {
-            LOGGER.info("冒烟测试：✅ GUI 槽位布局自检通过——GUI 高 {}（需要 ≥ {}、贴图上限 256）、"
-                            + "物品输出 {} 格、瞬时输出空间 {} 件（≥ 256 并行 × 8 件/批）",
-                    actual, needed, outputs.size(), outputSpace);
+        if (heightOk && countsMatch && spaceEnough) {
+            LOGGER.info("冒烟测试：✅ GUI 分页布局自检通过——GUI 高 {}（≤ 贴图上限 256，翻页横条 {} px），"
+                            + "物品入 {} / 流体入 {} / 物品出 {} / 流体出 {}，瞬时输出空间 {} 件",
+                    actual, inventoryLabelY - lastRowBottom, inItem, inFluid, itemOutputs.size(), fluidOutputs.size(), outputSpace);
         } else {
-            LOGGER.error("冒烟测试：❌ GUI 槽位布局自检失败——GUI 高 {}（需要 ≥ {}、贴图上限 256）、"
-                            + "物品输出 {} 格（应为 {}）、瞬时输出空间 {} 件（应 ≥ {}）。"
-                            + "高度不够最下面几行槽位会被玩家背包压住、超过 256 会画到贴图外；"
-                            + "输出空间不够时并行仓（bingxing elite 档 256 并行）会把装不下的产物静默销毁",
-                    actual, needed, outputs.size(), ModHatches.ITEM_OUTPUT_SLOTS,
-                    outputSpace, spaceNeeded);
+            LOGGER.error("冒烟测试：❌ GUI 分页布局自检失败——GUI 高 {}（预期 {}，≤256）、横条间距 {} px（≥12）、"
+                            + "槽数 物品入 {}/{}、流体入 {}/{}、物品出 {}/{}、流体出 {}/{}、输出空间 {}（≥{}）",
+                    actual, expectedHeight, inventoryLabelY - lastRowBottom,
+                    inItem, ModHatches.ITEM_INPUT_SLOTS, inFluid, ModHatches.FLUID_INPUT_SLOTS,
+                    itemOutputs.size(), ModHatches.ITEM_OUTPUT_SLOTS,
+                    fluidOutputs.size(), ModHatches.FLUID_OUTPUT_SLOTS, outputSpace, spaceNeeded);
+        }
+
+        assertOldLayoutUpgradeLossless(provider);
+    }
+
+    /**
+     * 模拟把「1.3.6 旧槽数」的库存 NBT 读进「新槽数（36/72/36/36）」的库存并执行读档重绑定，
+     * 验证旧输入落在输入 0..8、旧输出落在输出 0..N-1（不被错切到新输入槽里），新格全部为空。
+     * 测试前后用快照恢复，不影响后续自检。
+     */
+    private static void assertOldLayoutUpgradeLossless(MePatternProviderBlockEntity provider) {
+        HolderLookup.Provider registries = provider.getLevel().registryAccess();
+        MIInventory inv = provider.getInventory();
+        CompoundTag snapshot = new CompoundTag();
+        inv.writeNbt(snapshot, registries);
+        try {
+            // 构造旧版 NBT：9 个物品输入 + 36 个物品输出；9 个流体输入 + 9 个流体输出
+            Item[] markerItems = {
+                    Items.IRON_INGOT, Items.COPPER_INGOT, Items.GOLD_INGOT, Items.DIAMOND, Items.EMERALD,
+                    Items.COAL, Items.REDSTONE, Items.LAPIS_LAZULI, Items.QUARTZ
+            };
+            ListTag itemsTag = new net.minecraft.nbt.ListTag();
+            for (int i = 0; i < 9; i++) {
+                ConfigurableItemStack s = ConfigurableItemStack.standardInputSlot();
+                ((com.miae2.util.IUnboundedItemAccessor) s).miae2$setUnbounded(true);
+                s.setKey(ItemVariant.of(markerItems[i]));
+                s.setAmount(100L + i * 11L);
+                itemsTag.add(s.toNbt(registries));
+            }
+            for (int i = 0; i < 36; i++) {
+                ConfigurableItemStack s = ConfigurableItemStack.standardOutputSlot();
+                s.setKey(ItemVariant.of(Items.STICK));
+                s.setAmount(10L + i);
+                itemsTag.add(s.toNbt(registries));
+            }
+            ListTag fluidsTag = new net.minecraft.nbt.ListTag();
+            for (int i = 0; i < 9; i++) {
+                ConfigurableFluidStack fs = ConfigurableFluidStack.standardInputSlot(Integer.MAX_VALUE);
+                fs.setKey(aztech.modern_industrialization.thirdparty.fabrictransfer.api.fluid.FluidVariant.of(Fluids.WATER));
+                fs.setAmount(500L + i * 17L);
+                fluidsTag.add(fs.toNbt(registries));
+            }
+            for (int i = 0; i < 9; i++) {
+                ConfigurableFluidStack fs = ConfigurableFluidStack.standardOutputSlot(Integer.MAX_VALUE);
+                fs.setKey(aztech.modern_industrialization.thirdparty.fabrictransfer.api.fluid.FluidVariant.of(Fluids.LAVA));
+                fs.setAmount(300L + i);
+                fluidsTag.add(fs.toNbt(registries));
+            }
+            CompoundTag oldTag = new CompoundTag();
+            oldTag.put("items", itemsTag);
+            oldTag.put("fluids", fluidsTag);
+
+            inv.readNbt(oldTag, registries, false);
+            Method rebind = MePatternProviderBlockEntity.class.getDeclaredMethod("miae2$rebindInventoryStacks");
+            rebind.setAccessible(true);
+            rebind.invoke(provider);
+
+            List<ConfigurableItemStack> itemIn = provider.miae2$itemInputs();
+            List<ConfigurableItemStack> itemOut = new ArrayList<>();
+            provider.appendItemOutputs(itemOut);
+            List<ConfigurableFluidStack> fluidIn = provider.miae2$fluidInputs();
+            List<ConfigurableFluidStack> fluidOut = new ArrayList<>();
+            provider.appendFluidOutputs(fluidOut);
+
+            boolean ok = true;
+            String failWhy = "";
+            for (int i = 0; i < 9 && ok; i++) {
+                if (itemIn.get(i).getResource().getItem() != markerItems[i]
+                        || itemIn.get(i).getAmount() != 100L + i * 11L) {
+                    ok = false;
+                    failWhy = "旧物品输入第 " + i + " 格错位";
+                }
+                if (fluidIn.get(i).isEmpty() || fluidIn.get(i).getAmount() != 500L + i * 17L) {
+                    ok = false;
+                    failWhy = "旧流体输入第 " + i + " 格错位";
+                }
+            }
+            for (int i = 9; i < itemIn.size() && ok; i++) {
+                if (!itemIn.get(i).isEmpty()) {
+                    ok = false;
+                    failWhy = "新增物品输入格第 " + i + " 格不为空（吞了旧输出？）";
+                }
+            }
+            for (int i = 0; i < 36 && ok; i++) {
+                if (itemOut.get(i).getResource().getItem() != Items.STICK
+                        || itemOut.get(i).getAmount() != 10L + i) {
+                    ok = false;
+                    failWhy = "旧物品输出第 " + i + " 格错位（数量=" + itemOut.get(i).getAmount() + "）";
+                }
+            }
+            for (int i = 36; i < itemOut.size() && ok; i++) {
+                if (!itemOut.get(i).isEmpty()) {
+                    ok = false;
+                    failWhy = "新增物品输出格第 " + i + " 格不为空";
+                }
+            }
+            for (int i = 0; i < 9 && ok; i++) {
+                if (fluidOut.get(i).isEmpty() || fluidOut.get(i).getAmount() != 300L + i) {
+                    ok = false;
+                    failWhy = "旧流体输出第 " + i + " 格错位";
+                }
+            }
+
+            if (ok) {
+                LOGGER.info("冒烟测试：✅ 旧版槽位（9/36、9/9）NBT 升级自检通过——旧输入/输出全部原位落回新大库存的对应组");
+            } else {
+                LOGGER.error("冒烟测试：❌ 旧版槽位 NBT 升级自检失败——{}。升级存档会出现输入/输出串槽丢料！", failWhy);
+            }
+        } catch (Throwable t) {
+            LOGGER.error("冒烟测试：❌ 旧版槽位 NBT 升级自检异常", t);
+        } finally {
+            try {
+                inv.readNbt(snapshot, registries, false);
+                Method rebind = MePatternProviderBlockEntity.class.getDeclaredMethod("miae2$rebindInventoryStacks");
+                rebind.setAccessible(true);
+                rebind.invoke(provider);
+            } catch (Throwable t) {
+                LOGGER.error("冒烟测试：❌ 恢复库存快照失败", t);
+            }
         }
     }
 
@@ -874,6 +992,13 @@ public final class SmokeTestAutoStop {
      * 注意这里要先把供应仓 {@code link} 上一个外壳：{@code pushPattern} 的第一道检查是
      * {@code isMatched()}（独立放置的仓永远为 false），链接只是喂给那一道检查，测完立刻 {@code unlink}。
      */
+    /** 自检专用：把供应仓的按 tick 发配缓存戳推回最小值，让下一次 pushPattern 重新计算谓词缓存。 */
+    private static void resetPushTickCache(MePatternProviderBlockEntity provider) throws Exception {
+        Field stamp = MePatternProviderBlockEntity.class.getDeclaredField("miae2$pushTickStamp");
+        stamp.setAccessible(true);
+        stamp.setLong(provider, Long.MIN_VALUE);
+    }
+
     private static void assertOutputCapacityGuard(MePatternProviderBlockEntity provider) {
         try {
             List<ConfigurableItemStack> itemInputs = provider.miae2$itemInputs();
@@ -907,11 +1032,15 @@ public final class SmokeTestAutoStop {
                 long inflatedCapacity = firstOutput.getCapacity();
 
                 boolean truthfulAfterTamper = provider.miae2$outputCapacityIsTruthful(pattern);
+                // pushPattern 有「按 tick 缓存容量谓词」优化（1.3.6 起）：真实游戏里不会有别的模组在同一 tick
+                // 中途改掉输出槽无上限标志，自检要测的是「下一 tick 发配时守卫确实拦得住」，所以这里推进缓存戳模拟跨 tick。
+                resetPushTickCache(provider);
                 boolean pushedAfterTamper = provider.pushPattern(
                         pattern, singleKeyCounter(AEItemKey.of(Items.IRON_INGOT), 1L));
                 long storedAfterTamper = sumItemAmounts(itemInputs);
 
                 boolean revertedByGuard = !outputAccessor.miae2$isUnbounded() && firstOutput.getCapacity() <= 64L;
+                resetPushTickCache(provider);
                 boolean pushedAfterRevert = provider.pushPattern(
                         pattern, singleKeyCounter(AEItemKey.of(Items.IRON_INGOT), 1L));
 
@@ -981,7 +1110,7 @@ public final class SmokeTestAutoStop {
                     && OverclockModules.scaleMaxMultiplier(0) == 0
                     && OverclockModules.scaleMaxMultiplier(1) == configured;
 
-            long outputSpace = 36L * 64L; // 供应仓输出格：9 列 × 4 排，每格 64 件
+            long outputSpace = (long) ModHatches.ITEM_OUTPUT_SLOTS * 64L; // 供应仓物品输出格 × 每格 64 件
             boolean conservativeOk =
                     (long) MiAe2Config.QUANTUM_PARALLEL_MAX * machineCount <= outputSpace
                             && (long) MiAe2Config.QUANTUM_PARALLEL_DEFAULT * machineCount * 9L <= outputSpace;
@@ -1392,135 +1521,90 @@ public final class SmokeTestAutoStop {
     }
 
     /**
-     * 冒烟测试：确认 GuideME 指南真的注册上了，页面也真的进了指南。
+     * 冒烟测试：指南正文直接以单份形式放在 {@code assets/mi_ae2_pattern_provider/mi_guidebook/} 下，
+     * 由 GuideME 合并进 MI 指南书 —— 独立手册物品与独立 Guide 已彻底移除。
      *
-     * <p>为什么值得一条自检：指南页面是**纯资源**，写坏了（{@code <ItemLink>} 指向不存在的物品、
-     * 标签拼错、目录不符合 GuideME 的 {@code guides/<命名空间>/<路径>} 约定、翻译目录名写错）在游戏里
-     * 既不崩也不刷日志，只是「那一页空白或报红」，只有人肉点进去才可能发现。
-     *
-     * <p>这里做两件事：
-     * <ul>
-     *   <li><b>资源层</b>：八页正文 + 八页 {@code _zh_cn} 翻译文件都在（漏页/改名立刻红），而且
-     *       <b>两个落点</b>都要在 —— 本 mod 自己的指南书（{@code guides/<命名空间>/guide/}）与镜像给
-     *       **MI 指南书**的那份（{@code mi_guidebook/}，由 {@code build.gradle} 的 {@code processResources}
-     *       从前者拷出，仓库里只维护一份正文）；顺带核对「使用手册」物品确实注册在本 mod 命名空间下，
-     *       以及页面里引用的每个物品 / 配方 id 都真的存在。</li>
-     *   <li><b>GuideME 层</b>：页面确实被编译进指南（目录或注册方式被改坏立刻红）。注意 GuideME
-     *       <b>只在客户端</b>加载/编译页面（专用服上 {@code getPages()} 会抛 {@code Pages are not loaded yet.}），
-     *       所以这一层在专用服上由启动参数 {@code -Dguideme.validateAtStartup=mi_ae2_pattern_provider:guide}
-     *       校验，在客户端由 {@link #clientTickGuideCheck()} 校验；本方法只做资源层 + 注册层。</li>
-     * </ul>
+     * <p>校验：① 9 页正文 + 9 页 {@code _zh_cn} 翻译共 18 个文件都在该目录下（旧的 {@code guides/…} 目录不存在）；
+     * ② 页面里每个物品 / 配方 / 图标 id 都真实存在且不是「没装可选 mod 就缺失」的 id；
+     * ③ MI 指南书已注册（{@code folder("mi_guidebook")} 找得到），而独立的
+     * {@code mi_ae2_pattern_provider:guide} Guide 与物品<b>都没有</b>注册。
+     * GuideME 编译结果在客户端由 {@link #clientTickGuideCheck()} 校验（专用服不加载页面）。
      */
     private static void assertGuide(MinecraftServer server) {
         try {
-            Guide guide = Guides.getById(MiAe2Guide.ID);
-            if (guide == null) {
-                LOGGER.error("冒烟测试：❌ 指南自检失败——GuideME 里查不到指南 {}"
-                                + "（MiAe2Guide.init() 没跑到，或指南 id 被改了）", MiAe2Guide.ID);
-                return;
-            }
+            String ns = com.miae2.MiAe2PatternProvider.MOD_ID;
+            String root = "assets/" + ns + "/" + MiAe2Guide.MI_GUIDE_FOLDER + "/";
+            String legacyRoot = "assets/" + ns + "/guides/" + ns + "/guide/";
 
             List<String> missingFiles = new ArrayList<>();
-            // 页面里引用的每个物品 / 配方 id 都要真的存在：写错 id 在游戏里只是那一行报红，
-            // 既不崩也不刷日志，正好是自检该管的事。
+            List<String> leftoverLegacyFiles = new ArrayList<>();
             List<String> badRefs = new ArrayList<>();
             int refCount = 0;
-            for (String root : guideRoots()) {
-                for (String name : GUIDE_PAGES) {
-                    for (String prefix : List.of("", "_zh_cn/")) {
-                        String path = root + prefix + name + ".md";
-                        String text = readGuidePage(path);
-                        if (text == null) {
-                            missingFiles.add(path);
-                            continue;
+            for (String name : GUIDE_PAGES) {
+                for (String prefix : List.of("", "_zh_cn/")) {
+                    String path = root + prefix + name + ".md";
+                    String text = readGuidePage(path);
+                    if (text == null) {
+                        missingFiles.add(path);
+                        continue;
+                    }
+                    String legacy = legacyRoot + prefix + name + ".md";
+                    if (readGuidePage(legacy) != null) {
+                        leftoverLegacyFiles.add(legacy);
+                    }
+                    for (String raw : findAll(GUIDE_RECIPE_REF, text)) {
+                        refCount++;
+                        ResourceLocation ref = guideRelative(raw);
+                        if (server.getRecipeManager().byKey(ref).isEmpty()) {
+                            badRefs.add(path + " 引用的配方不存在：" + ref);
                         }
-                        for (String raw : findAll(GUIDE_RECIPE_REF, text)) {
-                            refCount++;
-                            ResourceLocation ref = guideRelative(raw);
-                            if (server.getRecipeManager().byKey(ref).isEmpty()) {
-                                badRefs.add(path + " 引用的配方不存在：" + ref);
+                    }
+                    for (String raw : findAll(GUIDE_ITEM_REF, text)) {
+                        refCount++;
+                        ResourceLocation ref = guideRelative(raw);
+                        if (!isKnownItemOrBlock(ref)) {
+                            badRefs.add(path + " 引用的物品不存在：" + ref);
+                        } else {
+                            String optionalProblem = optionalRefProblem(ref);
+                            if (optionalProblem != null) {
+                                badRefs.add(path + " " + optionalProblem);
                             }
                         }
-                        for (String raw : findAll(GUIDE_ITEM_REF, text)) {
-                            refCount++;
-                            ResourceLocation ref = guideRelative(raw);
-                            if (!isKnownItemOrBlock(ref)) {
-                                badRefs.add(path + " 引用的物品不存在：" + ref);
-                            } else {
-                                String optionalProblem = optionalRefProblem(ref);
-                                if (optionalProblem != null) {
-                                    badRefs.add(path + " " + optionalProblem);
-                                }
-                            }
-                        }
-                        for (String raw : findAll(GUIDE_ICON_REF, text)) {
-                            refCount++;
-                            ResourceLocation ref = guideRelative(raw);
-                            if (!isKnownItemOrBlock(ref)) {
-                                badRefs.add(path + " 的导航图标不是物品：" + ref);
-                            } else {
-                                String optionalProblem = optionalRefProblem(ref);
-                                if (optionalProblem != null) {
-                                    badRefs.add(path + " 的导航图标" + optionalProblem);
-                                }
+                    }
+                    for (String raw : findAll(GUIDE_ICON_REF, text)) {
+                        refCount++;
+                        ResourceLocation ref = guideRelative(raw);
+                        if (!isKnownItemOrBlock(ref)) {
+                            badRefs.add(path + " 的导航图标不是物品：" + ref);
+                        } else {
+                            String optionalProblem = optionalRefProblem(ref);
+                            if (optionalProblem != null) {
+                                badRefs.add(path + " 的导航图标" + optionalProblem);
                             }
                         }
                     }
                 }
             }
 
-            Item item = ModItems.GUIDE.get();
-            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(item);
-            boolean itemOk = itemId.equals(ResourceLocation.fromNamespaceAndPath(
-                    com.miae2.MiAe2PatternProvider.MOD_ID, "guide"));
+            ResourceLocation legacyId = ResourceLocation.fromNamespaceAndPath(ns, "guide");
+            boolean miBookOk = MiAe2Guide.miBook() != null;
+            boolean standaloneGuideAbsent = Guides.getById(legacyId) == null;
+            boolean standaloneItemAbsent = !BuiltInRegistries.ITEM.containsKey(legacyId);
 
-            Set<String> compiled = compiledPageNames(guide);
-            List<String> missingPages = new ArrayList<>();
-            if (compiled != null) {
-                for (String name : GUIDE_PAGES) {
-                    if (!compiled.contains(name)) {
-                        missingPages.add(name);
-                    }
-                }
-            }
-
-            if (!missingFiles.isEmpty() || !badRefs.isEmpty() || !itemOk
-                    || (compiled != null && !missingPages.isEmpty())) {
-                LOGGER.error("冒烟测试：❌ 指南自检失败——手册物品={}（应为 {}:guide）、缺失页面文件={}、"
-                                + "页面里引用不到的 id={}、GuideME 未编译出的页={}、实际编译出={}",
-                        itemId, com.miae2.MiAe2PatternProvider.MOD_ID, missingFiles, badRefs,
-                        missingPages, compiled);
-            } else if (compiled == null) {
-                LOGGER.info("冒烟测试：✅ 指南自检通过（资源层）——指南 {} 已注册，手册物品 {} 就位，"
-                                + "{} 页正文 + _zh_cn 翻译共 {} 个页面文件在两个落点（自带指南 guides/… + 并入 MI 指南书的 {}）齐全，"
-                                + "页面里 {} 个物品/配方 id 全部存在；GuideME 只在客户端编译页面，本端用 -Dguideme.validateAtStartup 校验页面本身",
-                        MiAe2Guide.ID, itemId, GUIDE_PAGES.size(), GUIDE_PAGES.size() * 2, MiAe2Guide.MI_GUIDE_FOLDER, refCount);
+            if (!missingFiles.isEmpty() || !leftoverLegacyFiles.isEmpty() || !badRefs.isEmpty()
+                    || !miBookOk || !standaloneGuideAbsent || !standaloneItemAbsent) {
+                LOGGER.error("冒烟测试：❌ 指南自检失败——缺失页面={}、残留旧 guides/ 目录文件={}、坏引用={}、"
+                                + "MI 指南书存在={}（应 true）、独立 Guide 已移除={}（应 true）、独立手册物品已移除={}（应 true）",
+                        missingFiles, leftoverLegacyFiles, badRefs, miBookOk, standaloneGuideAbsent, standaloneItemAbsent);
             } else {
-                LOGGER.info("冒烟测试：✅ 指南自检通过——指南 {} 已注册，手册物品 {} 就位，"
-                                + "{} 页正文 + _zh_cn 翻译共 {} 个页面文件在两个落点（自带指南 guides/… + 并入 MI 指南书的 {}）齐全，"
-                                + "页面里 {} 个物品/配方 id 全部存在，GuideME 编译出 {} 页：{}",
-                        MiAe2Guide.ID, itemId, GUIDE_PAGES.size(), GUIDE_PAGES.size() * 2, MiAe2Guide.MI_GUIDE_FOLDER, refCount,
-                        guide.getPages().size(), compiled);
+                LOGGER.info("冒烟测试：✅ 指南自检通过（资源层）——9 页正文 + 9 页 _zh_cn 翻译共 {} 个文件单份放在 {}/ 下，"
+                                + "页面里 {} 个物品/配方/图标 id 全部存在；MI 指南书已注册，独立 Guide 与手册物品均已移除；"
+                                + "MI 指南书内的编译结果由客户端自检确认",
+                        GUIDE_PAGES.size() * 2, MiAe2Guide.MI_GUIDE_FOLDER, refCount);
             }
         } catch (Throwable t) {
             LOGGER.error("冒烟测试：❌ 指南自检执行出错", t);
         }
-    }
-
-    /**
-     * 指南正文的两个落点（classloader 路径前缀）。
-     *
-     * <p>① 本 mod 自己的指南书：GuideME 的默认约定 {@code guides/<指南 id 命名空间>/<指南 id 路径>/}；
-     * ② 镜像给 **MI 指南书**的那一份：MI 的指南 folder 是 {@code mi_guidebook}，而 GuideME 会读
-     * <b>任意命名空间</b>下的这个目录（Industrialization Overdrive 就是这么并进 MI 指南书的），
-     * 我们放在自己的命名空间下 ⇒ 页面 id 与页内省略命名空间的物品 id 都与①完全一致。
-     * 这份拷贝由 {@code build.gradle} 的 {@code processResources} 从①生成，仓库里只有一份正文。
-     */
-    private static List<String> guideRoots() {
-        String namespace = MiAe2Guide.ID.getNamespace();
-        return List.of(
-                "assets/" + namespace + "/guides/" + namespace + "/" + MiAe2Guide.ID.getPath() + "/",
-                "assets/" + namespace + "/" + MiAe2Guide.MI_GUIDE_FOLDER + "/");
     }
 
     /** 抠出一段文本里某个正则第 1 组的所有取值。 */
@@ -1549,10 +1633,11 @@ public final class SmokeTestAutoStop {
         }
     }
 
-    /** 页面里省略命名空间的 id 按指南自己的命名空间解析（GuideME 的规则）。 */    private static ResourceLocation guideRelative(String raw) {
+    /** 页面里省略命名空间的 id 按本 mod 命名空间解析（与放在 mi_guidebook/ 下的页面 id 命名空间一致）。 */
+    private static ResourceLocation guideRelative(String raw) {
         return raw.indexOf(':') >= 0
                 ? ResourceLocation.parse(raw)
-                : ResourceLocation.fromNamespaceAndPath(MiAe2Guide.ID.getNamespace(), raw);
+                : ResourceLocation.fromNamespaceAndPath(com.miae2.MiAe2PatternProvider.MOD_ID, raw);
     }
 
     /** 注册表里有没有这个物品或方块（{@code BlockImage} 收的是方块 id，而方块一般也有对应物品）。 */
@@ -1605,105 +1690,67 @@ public final class SmokeTestAutoStop {
     }
 
     /**
-     * 客户端自检：我们的 8 页是不是**也进了 MI 自己的指南书**（{@code folder("mi_guidebook")} 的那本），
-     * 以及「使用手册」的深链（{@link MiAe2Guide#INDEX_PAGE}）在那本书里翻得到。
-     *
-     * <p>找 MI 指南书用的是「内容目录名」而不是硬编码指南 id（{@link MiAe2Guide#miBook()}，与手册本身同一套
-     * 逻辑）：这样将来 MI 换指南 id 也不会让自检假失败；但要是 MI 换了**目录名**，那我们并入的页面确实会消失
-     * —— 那时这条自检报红正是我们想要的（手册会退回我们自己那本，不至于没得看）。
-     *
-     * <p>页面只按**文件名**比对（页面 id 的完整形态由 GuideME 决定），但会把匹配到的完整 id 打出来，
-     * 便于确认命名空间真的是我们自己的（{@code mi_ae2_pattern_provider:<页名>}）。
+     * 客户端自检：MI 指南书（{@code folder("mi_guidebook")}）确实编译出了我们的全部 9 页
+     * （含 {@code index.md} 章节根页），且独立的 Guide 与手册物品不再存在。
      */
-    private static void checkMergedIntoMiGuide() {
-        Guide miGuide = MiAe2Guide.miBook();
-        if (miGuide == null) {
-            LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——没有任何指南的内容目录是 {}"
-                            + "（MI 换目录名了？我们的页面就并不过去了，手册会退回本 mod 自己那本）",
-                    MiAe2Guide.MI_GUIDE_FOLDER);
-            return;
-        }
-        Set<String> compiled = compiledPageNames(miGuide);
-        if (compiled == null) {
-            LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——指南 {} 的页面读不出来", miGuide.getId());
-            return;
-        }
+    private static void checkMergedIntoMiGuide(Guide miGuide, Set<String> compiled) {
         List<String> missing = new ArrayList<>();
         for (String name : GUIDE_PAGES) {
             if (!compiled.contains(name)) {
                 missing.add(name);
             }
         }
+        ResourceLocation legacyId = ResourceLocation.fromNamespaceAndPath(
+                com.miae2.MiAe2PatternProvider.MOD_ID, "guide");
+        boolean standaloneAbsent = Guides.getById(legacyId) == null
+                && !BuiltInRegistries.ITEM.containsKey(legacyId);
         if (!missing.isEmpty()) {
             LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——MI 指南书（{}，目录 {}）里缺我们的页 {}；"
-                            + "它一共编译出 {} 页（那是 MI 与其它 mod 的页面）",
+                            + "它一共编译出 {} 页",
                     miGuide.getId(), MiAe2Guide.MI_GUIDE_FOLDER, missing, compiled.size());
             return;
         }
         if (!miGuide.pageExists(MiAe2Guide.INDEX_PAGE)) {
-            LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——页面都在，但手册的深链 {} 在指南 {} 里不存在"
-                            + "（打开手册会落不到我们的首页）",
+            LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——章节根页 {} 在指南 {} 里不存在",
                     MiAe2Guide.INDEX_PAGE, miGuide.getId());
+            return;
+        }
+        if (!standaloneAbsent) {
+            LOGGER.error("冒烟测试：❌ 并入 MI 指南书自检失败——独立手册的 Guide 或物品仍存在（应已移除）");
             return;
         }
         List<String> ourIds = new ArrayList<>();
         for (ParsedGuidePage page : miGuide.getPages()) {
-            if (page.getId().getNamespace().equals(MiAe2Guide.ID.getNamespace())) {
+            if (page.getId().getNamespace().equals(com.miae2.MiAe2PatternProvider.MOD_ID)) {
                 ourIds.add(page.getId().toString());
             }
         }
-        LOGGER.info("冒烟测试：✅ 并入 MI 指南书自检通过——MI 的指南书（{}，目录 {}）里编译出了我们这 {} 页"
-                        + "（手册会直接翻到 {}）：{}",
+        LOGGER.info("冒烟测试：✅ 并入 MI 指南书自检通过（客户端页面编译）——MI 的指南书（{}，目录 {}）里编译出了我们的 {} 页"
+                        + "（根页 {}），独立手册 Guide/物品均未注册：{}",
                 miGuide.getId(), MiAe2Guide.MI_GUIDE_FOLDER, ourIds.size(), MiAe2Guide.INDEX_PAGE, ourIds);
     }
 
     /**
      * 客户端侧的指南自检（由 {@code SmokeTestAutoStopClient} 每 tick 调用）。
-     *
-     * <p>GuideME 只在客户端加载并编译指南页面，所以「页面真的编译出来了」这件事只有这里验证得到；
-     * 页面还没加载好就下一 tick 再试（资源重载在客户端启动早期完成，正常一两次就够）。
-     *
-     * <p>两件事：① 本 mod 自己的指南书编译出我们的 8 页；② **MI 自己的指南书**里也编译出了这 8 页
-     * （并进去的那一份，见 {@link #guideRoots()}）—— 这条只能在这里验证，因为「并入 MI 指南书」是否
-     * 成立完全取决于 GuideME 有没有读到我们那个命名空间下的 {@code mi_guidebook} 目录。
+     * GuideME 只在客户端编译页面；资源重载未完成时下一 tick 再试（超过上限报红）。
      */
     public static void clientTickGuideCheck() {
         if (clientGuideChecked) {
             return;
         }
         try {
-            Guide guide = Guides.getById(MiAe2Guide.ID);
-            if (guide == null) {
-                clientGuideChecked = true;
-                LOGGER.error("冒烟测试：❌ 指南自检失败（客户端）——GuideME 里查不到指南 {}", MiAe2Guide.ID);
-                return;
-            }
-            Set<String> compiled = compiledPageNames(guide);
-            if (compiled == null || compiled.isEmpty()) {
+            Guide miGuide = MiAe2Guide.miBook();
+            Set<String> compiled = miGuide == null ? null : compiledPageNames(miGuide);
+            if (miGuide == null || compiled == null || compiled.isEmpty()) {
                 if (++clientGuideAttempts > GUIDE_CLIENT_MAX_ATTEMPTS) {
                     clientGuideChecked = true;
-                    LOGGER.error("冒烟测试：❌ 指南自检失败（客户端）——等了 {} tick 指南 {} 仍没有编译出任何页面"
-                                    + "（目录不符合 GuideME 的 guides/<命名空间>/<路径> 约定？）",
-                            clientGuideAttempts, MiAe2Guide.ID);
+                    LOGGER.error("冒烟测试：❌ 指南自检失败（客户端）——等了 {} tick MI 指南书（目录 {}）仍未编译出任何页面"
+                                    + "（MI 改了目录名？）", clientGuideAttempts, MiAe2Guide.MI_GUIDE_FOLDER);
                 }
                 return;
             }
             clientGuideChecked = true;
-            List<String> missing = new ArrayList<>();
-            for (String name : GUIDE_PAGES) {
-                if (!compiled.contains(name)) {
-                    missing.add(name);
-                }
-            }
-            if (missing.isEmpty()) {
-                LOGGER.info("冒烟测试：✅ 指南自检通过（客户端页面编译）——指南 {} 编译出 {} 页，"
-                                + "本 mod 的 {} 页正文全部在：{}",
-                        MiAe2Guide.ID, guide.getPages().size(), GUIDE_PAGES.size(), compiled);
-            } else {
-                LOGGER.error("冒烟测试：❌ 指南自检失败（客户端页面编译）——{} 页正文里缺 {}（实际编译出：{}）",
-                        GUIDE_PAGES.size(), missing, compiled);
-            }
-            checkMergedIntoMiGuide();
+            checkMergedIntoMiGuide(miGuide, compiled);
         } catch (Throwable t) {
             clientGuideChecked = true;
             LOGGER.error("冒烟测试：❌ 指南自检（客户端）执行出错", t);

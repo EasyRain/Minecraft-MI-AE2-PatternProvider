@@ -29,6 +29,9 @@ whatever machine casing the shape requires.
 
 <Recipe id="mi_ae2_pattern_provider:me_pattern_provider_hatch" />
 
+The key ingredient is <ItemLink id="ae2:pattern_provider" />, plus glass cables of any colour (for example
+<ItemLink id="ae2:fluix_glass_cable" />).
+
 *The hatch is crafted from a vanilla AE2 ME Pattern Provider, one hatch of each of the four types, and glass
 cables of any colour. Fluid and item hatches of any tier work.*
 
@@ -47,14 +50,14 @@ wrench needed. A correctly built array lights up and starts accepting machines a
 
 ## 4. Connect the ME network
 
-Run **ME glass cable** to the hatch and make sure the network has a channel free (or give it a **channel card**,
+Run <ItemLink id="ae2:fluix_glass_cable" /> to the hatch and make sure the network has a channel free (or give it a **channel card**,
 see [Upgrade Cards](upgrade-cards.md)). The hatch is a normal AE2 network node: hover it with Jade or The One
 Probe and it should say **Device Online**.
 
 ## 5. Put patterns in the hatch
 
-Right-click the hatch with an **empty hand**. You get the AE2 pattern provider interface. Drop in
-**processing patterns** encoded in your ME Pattern Encoding Terminal:
+Right-click the hatch with an **empty hand**. You get the <ItemLink id="ae2:pattern_provider" /> interface. Drop in
+<ItemLink id="ae2:processing_pattern" /> encoded in your <ItemLink id="ae2:pattern_encoding_terminal" />:
 
 * **Inputs**: the ingredients one craft step consumes (items and fluids).
 * **Outputs**: what the array should produce.
@@ -78,5 +81,5 @@ the products — the hatch holds them until it can push.
 ## Next steps
 
 * [The Hatch](hatch.md) — what every slot and both GUIs do.
-* [Patterns & Autocrafting](patterns.md) — how the hatch talks to AE2, and the one-hatch-per-array rule.
+* [Patterns & Autocrafting](patterns.md) — how the hatch talks to AE2, and the one-active-hatch-at-a-time rule.
 * [Overclock Modules](overclock-modules.md) — make the array run up to 16× more parallel than its machine count.

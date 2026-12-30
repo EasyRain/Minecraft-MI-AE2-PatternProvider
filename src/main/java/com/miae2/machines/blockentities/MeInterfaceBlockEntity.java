@@ -1205,6 +1205,11 @@ public class MeInterfaceBlockEntity extends HatchBlockEntity
         return SLOT_FIRST_ROW_Y + SLOT_ROW_HEIGHT * rows + GUI_BOTTOM_MARGIN;
     }
 
+    /** 扩展/超大档翻页界面的固定高度（206，含底部 20px 页标签横条），与供应仓翻页界面完全一致。 */
+    public static int pageGuiHeight() {
+        return MePatternProviderBlockEntity.pageGuiHeight();
+    }
+
     /** 终端图标（AE2 的菜单/终端会用到）。 */
     public AEItemKey miae2$terminalIcon() {
         return AEItemKey.of(this.iconSupplier.get());

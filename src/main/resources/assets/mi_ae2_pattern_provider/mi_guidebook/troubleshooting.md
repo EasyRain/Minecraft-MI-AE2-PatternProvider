@@ -1,7 +1,7 @@
 ---
 navigation:
   title: "Troubleshooting"
-  icon: "mi_ae2_pattern_provider:guide"
+  icon: "modern_industrialization:guidebook"
   parent: index.md
   position: 7
 ---
@@ -10,13 +10,16 @@ navigation:
 
 | Symptom | Most likely cause | Fix |
 | --- | --- | --- |
-| Controller says **Structure invalid** | Two ME Pattern Provider Hatches in one array | Remove one — [one provider per array](patterns.md) |
 | Craft is stuck showing **Waiting** in the terminal | The hatch has no room for the products, so it refuses ingredients | Let the network pull the products out, or make room in it; see below |
-| Nothing happens at all | No power, no machines inserted, or a *crafting* pattern instead of a *processing* one | See below |
-| Quantum module refuses to go in | It only fits a Processing Array controller | Expected everywhere else — use the Advanced module |
+| Nothing happens at all | No power, no machines inserted, or a crafting pattern instead of a processing one | See below |
+| Quantum module refuses to go in | It only fits a Processing Array controller | Expected everywhere else — use <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> |
 | A huge craft restarts after a reload | Upstream `recipeEnergy` `long`/`int` truncation | Keep the Quantum module off that recipe |
 | A fluid output vanishes when a craft produces several fluids | Upstream multi-fluid feasibility bug | Split the recipe into separate crafts |
 | Jade / TOP says **Device Offline** | No cable, no channel, or the network is unpowered | Check the cable and give the hatch a channel |
+
+Note: placing **multiple provider hatches** in the same array does **not** cause Structure Invalid — they share work
+via one-active-hatch-at-a-time rotation (see [Patterns & Autocrafting](patterns.md)). Just avoid mixing in vanilla
+MI item/fluid output hatches in that array.
 
 ## "Waiting" in the ME terminal
 
@@ -39,8 +42,9 @@ Check, in this order:
    cables. Remember the array's EU/t is `recipe EU/t × batch size` — a 256-parallel array needs a lot of power.
 2. **Are there machines inside the array?** Open the controller and insert the electric single-block machines whose
    recipes you want. No machines = nothing the array can run.
-3. **Is the pattern a processing pattern?** A crafting pattern (3×3 grid) cannot be executed by a machine. Re-encode
-   it in the pattern encoding terminal's processing mode.
+3. **Is the pattern a processing pattern?** A crafting pattern (<ItemLink id="ae2:crafting_pattern" />, 3×3 grid) cannot
+   be executed by a machine. Re-encode a <ItemLink id="ae2:processing_pattern" /> in processing mode in your
+   <ItemLink id="ae2:pattern_encoding_terminal" />.
 4. **Does the pattern's output match what the inserted machines actually produce?** AE2 only cares about the
    pattern's declared outputs; the array produces what the machine produces. If they disagree, the craft waits for
    items that will never exist.
@@ -78,8 +82,11 @@ These come from the upstream array code, not from this mod, but they are worth a
 * **Recipes with probability outputs**: those outputs are not part of the feasibility check at all, so a roll that
   does not fit is lost. This can already happen at the vanilla 64× ceiling.
 
-## The modules or this manual are missing from JEI
+## Modules are missing from JEI / how to open this guide
 
-They are all in **MI's own creative tab**, right after MI's Overdrive Module. JEI builds its item list from
-creative tab contents, so an item that is in no tab is in no JEI list either — if you cannot find them, search MI's
-general tab.
+The overclock modules are in **MI's own creative tab**, right after MI's Overdrive Module. JEI builds its item
+list from creative tab contents, so an item that is in no tab is in no JEI list either — if you cannot find them,
+search MI's general tab.
+
+This guide is part of MI's own Guidebook (<ItemLink id="modern_industrialization:guidebook" />): right-click MI's Guidebook
+and pick *ME Pattern Provider Hatch* in the left sidebar. There is no separate handbook item from this mod.

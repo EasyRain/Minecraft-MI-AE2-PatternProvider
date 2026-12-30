@@ -14,13 +14,13 @@ item_ids:
 Two modules go into the **overdrive module slot** that every MI electric machine has — including the Processing
 Array controller. They are mutually exclusive: one slot, one module.
 
-| | MI's Overdrive Module | <ItemImage id="mi_ae2_pattern_provider:advanced_overclock_module" /> Advanced | <ItemImage id="mi_ae2_pattern_provider:quantum_overclock_module" /> Quantum |
+| | <ItemLink id="modern_industrialization:overdrive_module" /> | <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> | <ItemLink id="mi_ae2_pattern_provider:quantum_overclock_module" /> |
 | --- | --- | --- | --- |
 | Efficiency | Creeps up from zero, and idle draining keeps it pinned | **Straight to maximum**, from the first tick | Same as Advanced |
 | Recipe | **Locked** until you pull the module out or cut the power | **Released the moment it finishes** | Same as Advanced |
 | Parallel | — | — | **Processing Array: up to machine count × multiplier** |
 
-MI's own module is untouched — the mod uses MI's official efficiency hook (`MIHookEfficiency`), not a mixin of MI's
+MI's own <ItemLink id="modern_industrialization:overdrive_module" /> is untouched — the mod uses MI's official efficiency hook (`MIHookEfficiency`), not a mixin of MI's
 logic.
 
 ## The Advanced Overclock Module
@@ -44,7 +44,7 @@ logic.
 
 <ItemImage id="mi_ae2_pattern_provider:quantum_overclock_module" scale="2" />
 
-Everything the Advanced module does, **plus parallel processing on the Processing Array**: it raises the array's
+Everything the <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> does, plus parallel processing on the Processing Array: it raises the array's
 batch ceiling from *machine count* to **machine count × multiplier**.
 
 * Default multiplier **4×** → a 64-machine array can run up to **256 parallel batches**.
@@ -67,7 +67,7 @@ Assembler variant is identical but costs `eu 64` / `duration 1000`.*
   Processing Arrays"*.
 * Dragging it into a machine's GUI slot is refused too — the item stays on your cursor instead of being swallowed.
 
-The Advanced and vanilla modules still fit anywhere.
+The <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> and vanilla overdrive module still fit anywhere.
 
 The reason is the "fits = parallel really happens" rule. Only arrays have a *machine count* to multiply; a
 single-block machine runs one recipe at a time, and other multiblocks use their `getMaxMultiplier()` for coil-tier
@@ -90,10 +90,10 @@ restart, no world reload.
 
 ### Why 16 is the maximum
 
-The hatch's output space is `36 slots × 64 = 2304 items`, and the array's multiplier is limited to roughly
-`output slots ÷ items per craft`. Across the official recipes the per-craft item output `P` is distributed as
-`≤1: 52.6% / ≤2: 66.1% / ≤4: 77.2% / ≤9: 95.1%`, which puts the ceiling at `36/P` — 36× for `P=1`, 18× for `P=2`,
-9× for `P=4`, 4× for `P=9`. 16× is comfortably under half of the single-output theoretical limit.
+The hatch's item output space is `72 slots × 64 = 4608 items` (shown across 2 pages), and the array's multiplier
+is limited to roughly `output slots ÷ items per craft`. Across the official recipes the per-craft item output `P`
+is distributed as `≤1: 52.6% / ≤2: 66.1% / ≤4: 77.2% / ≤9: 95.1%`, which puts the ceiling at `72/P` — 72× for `P=1`,
+36× for `P=2`, 18× for `P=4`, 8× for `P=9`. 16× is comfortably under half of the single-output theoretical limit.
 
 ## Known upstream rough edges (amplified by the multiplier)
 
@@ -112,4 +112,4 @@ multiplier scales them up, so it is worth knowing before you fit one:
 
 **Recommendation:** fit the Quantum module to ordinary production lines. Its scan of the official recipe set found
 that the overwhelming majority of recipes with item outputs stay below 2.1M total EU. Leave the Packer's quantum
-upgrade and the Fusion Reactor on a plain Advanced module.
+upgrade and the Fusion Reactor on a plain <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" />.

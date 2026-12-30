@@ -13,13 +13,13 @@ item_ids:
 
 两个模块都插在 MI 电动机器（含处理阵列控制器）的**超频模块槽**里，两者互斥：一个槽只能放一个。
 
-| | MI 原版超频模块 | <ItemImage id="mi_ae2_pattern_provider:advanced_overclock_module" /> 高级 | <ItemImage id="mi_ae2_pattern_provider:quantum_overclock_module" /> 量子 |
+| | <ItemLink id="modern_industrialization:overdrive_module" /> | <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> | <ItemLink id="mi_ae2_pattern_provider:quantum_overclock_module" /> |
 | --- | --- | --- | --- |
 | 效率 | 从 0 慢慢爬，靠空转耗电钉住 | **开局即上限** | 同高级 |
 | 配方 | **锁死**，直到拆下模块或断电 | **做完立刻释放** | 同高级 |
 | 并行 | — | — | **处理阵列：机器数 × 倍率** |
 
-MI 原版模块的行为**完全不变** —— 本 mod 走的是 MI 官方效率 hook（`MIHookEfficiency`），没有 mixin MI 的逻辑。
+MI 原版超频模块的行为完全不变 —— 本 mod 走的是 MI 官方效率 hook（`MIHookEfficiency`），没有 mixin MI 的逻辑。
 
 ## 高级超频模块
 
@@ -38,7 +38,7 @@ MI 原版模块的行为**完全不变** —— 本 mod 走的是 MI 官方效�
 
 <ItemImage id="mi_ae2_pattern_provider:quantum_overclock_module" scale="2" />
 
-高级模块的全部效果，**外加处理阵列的并行**：把阵列的批处理天花板从「机器数」抬到「**机器数 × 倍率**」。
+包含 <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> 的全部效果，外加处理阵列的并行：把阵列的批处理天花板从「机器数」抬到「**机器数 × 倍率**」。
 
 * 默认 **4×** ⇒ 64 台机器的阵列最多 **256 并行**。
 * 倍率是**天花板**而不是固定批量：真实批数仍由阵列按**输入料量**与**输出格空间**自己反推，
@@ -57,7 +57,7 @@ MI 原版模块的行为**完全不变** —— 本 mod 走的是 MI 官方效�
 * 手持模块右键普通机器，**聊天框**会给出「量子超频模块仅支持处理阵列」。
 * 从 GUI 里往普通机器的槽里拖也会被拒收 —— 物品会留在光标上，不会消失。
 
-高级模块与原版模块照旧到处可插。
+<ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" /> 与 MI 原版超频模块照旧到处可插。
 
 判定依据是「**可插 = 并行真的会生效**」：只有阵列有「机器数」这一层可以乘；单方块机器一次只跑一条配方，
 其它多方块的 `getMaxMultiplier()` 是线圈档位的批处理上限。与其让模块在那些机器上白装，不如直接拒收。
@@ -78,9 +78,9 @@ parallel_multiplier = 4   # 范围 2-16
 
 ### 为什么上限是 16
 
-供应仓的输出空间是 `36 格 × 64 = 2304 件`，而阵列的倍率大致受 `输出格数 ÷ 每批产物量` 限制。官方配方里
-每批物品产物量 `P` 的分布是 `≤1：52.6% / ≤2：66.1% / ≤4：77.2% / ≤9：95.1%`，对应上限 `36/P`
-—— `P=1` 是 36×、`P=2` 是 18×、`P=4` 是 9×、`P=9` 是 4×。16× 已在「单产物理论极限 36×」的一半以下，属保守取值。
+供应仓的物品输出空间是 `72 格 × 64 = 4608 件`（分 2 页显示），而阵列的倍率大致受 `输出格数 ÷ 每批产物量` 限制。官方配方里
+每批物品产物量 `P` 的分布是 `≤1：52.6% / ≤2：66.1% / ≤4：77.2% / ≤9：95.1%`，对应上限 `72/P`
+—— `P=1` 是 72×、`P=2` 是 36×、`P=4` 是 18×、`P=9` 是 8×。16× 远低于「单产物理论极限 72×」的一半，属保守取值。
 
 ## 已知的上游瑕疵（会被倍率同比例放大）
 
@@ -94,4 +94,4 @@ parallel_multiplier = 4   # 范围 2-16
   而封装机那条在**原版** 64 并行时**就已经超标**。
 
 **建议**：量子模块用在普通产线上。本仓扫描过官方配方，有物品产物的配方里绝大多数总 EU 都在 2.1M 以下。
-封装机的量子升级与聚变堆请继续用普通的高级模块。
+封装机的量子升级与聚变堆请继续用普通的 <ItemLink id="mi_ae2_pattern_provider:advanced_overclock_module" />。

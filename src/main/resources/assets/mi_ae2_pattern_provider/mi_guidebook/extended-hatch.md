@@ -53,6 +53,6 @@ inserted.
 
 ## Everything else is identical
 
-Slot capacities, the two GUIs, output spreading, the output capacity guard, the "one hatch per array" rule,
+Slot capacities, the two GUIs, output spreading, the output capacity guard, the "one active hatch at a time" rule,
 naming and the online/offline hover text are all the same as for the normal hatch — see
 [The Hatch](hatch.md) and [Patterns & Autocrafting](patterns.md).
