@@ -41,26 +41,6 @@ public final class MiAe2Config {
 
     public static final ModConfigSpec.IntValue QUANTUM_PARALLEL_MULTIPLIER;
 
-    /**
-     * 是否让本 mod 的仓**不参与** ExtendedAE-Plus 的智能翻倍（默认开）。
-     *
-     * <p>EAEP 的翻倍会把「多次合成」合并成一次材料包，材料必须一次性备齐；碰上**自回收配方**
-     * （产物又是原料）或**跨机器循环**（A 的副产物喂 B、B 的产物又回 A）时，整条链会互相等待，
-     * 合成任务一直挂起（**原版 AE 供应仓同样会卡**，2026-11-13 实测）。
-     *
-     * <p>关掉本项 = 允许 EAEP 翻倍我们的样板（可能复现上述卡死，但小批量、无循环的配方会更快）。
-     */
-    public static final ModConfigSpec.BooleanValue SKIP_EAEP_DOUBLING_FOR_RECURSIVE_PATTERNS;
-
-    /**
-     * 单次「合并发配」最多合并几批（1 = 关闭合并，恢复 AE 原生一批一发）。
-     *
-     * <p>AE 每次只推 1 批材料；开启后本仓会看网络里还能凑出几批，一次性塞给机器，
-     * 缺的等下一轮。产物记账仍按 AE 那边（不会超发：上限取「AE 还在等的量」）。
-     */
-
-
-
     public static final ModConfigSpec SPEC;
 
     static {
@@ -76,12 +56,6 @@ public final class MiAe2Config {
                 .defineInRange("parallel_multiplier", QUANTUM_PARALLEL_DEFAULT,
                         QUANTUM_PARALLEL_MIN, QUANTUM_PARALLEL_MAX);
         BUILDER.pop();
-        SKIP_EAEP_DOUBLING_FOR_RECURSIVE_PATTERNS = BUILDER
-                .comment("本 mod 的仓不参与 ExtendedAE-Plus 的智能翻倍（默认开）。",
-                        "EAEP 的翻倍会把多次合成合并成一次材料包，遇到「产物又是原料」的自回收配方",
-                        "或跨机器的循环配方时会互相等待、任务卡死（原版 AE 供应仓同样会卡）。",
-                        "关掉本项则恢复由 EAEP 翻倍（可能复现卡死）。")
-                .define("skip_eaep_doubling_for_recursive_patterns", true);
         SPEC = BUILDER.build();
     }
 
@@ -123,17 +97,4 @@ public final class MiAe2Config {
 
     private MiAe2Config() {
     }
-
-    /** 自回收样板是否跳过 EAEP 智能翻倍（配置未加载时按默认 true）。 */
-    public static boolean skipEaepDoublingForRecursivePatterns() {
-        try {
-            return SKIP_EAEP_DOUBLING_FOR_RECURSIVE_PATTERNS.get();
-        } catch (Throwable notLoaded) {
-            return true;
-        }
-    }
-
-
-
-
 }

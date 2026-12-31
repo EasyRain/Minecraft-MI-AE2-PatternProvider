@@ -2,6 +2,16 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 变更
+
+- 移除 1.3.5 加入的 ExtendedAE-Plus「智能翻倍」自回收样板临时兼容：本 mod 的仓不再对样板调用
+  `eap$setAllowScaling(false)`，并删除对应配置项 `skip_eaep_doubling_for_recursive_patterns`
+  （配置回到只有 `quantum_overclock.parallel_multiplier` 一个键）。上游已修复该问题
+  （EAEP #186：输入输出重叠样板保留逐份计划、按 CPU 实际库存动态分批派发），但修复目前只在
+  GitHub 分支源码中、正式版尚未发布；本改动等 EAEP 新版发布并实测通过后，再随下一个版本一起发布。
+
 ## [1.3.7] - 2026-12-30
 
 ### 新增
